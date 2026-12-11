@@ -42,7 +42,7 @@ fun resolveSingleVar(key: String, defaultValue: String): String =
 fun escapeBuildConfig(value: String): String =
     value.replace("\\", "\\\\").replace("\"", "\\\"")
 
-val feedbackEmail = resolveSingleVar("FEEDBACK_EMAIL", "feedback@example.com")
+val feedbackEmail = resolveSingleVar("FEEDBACK_EMAIL", "fossrevive@proton.me")
 val feedbackTelegramUrl = resolveSingleVar("FEEDBACK_TELEGRAM_URL", "https://t.me/share/url")
 val feedbackGithubUrl = resolveSingleVar(
     "FEEDBACK_GITHUB_URL",

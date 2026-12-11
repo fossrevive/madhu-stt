@@ -12,6 +12,8 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import java.net.URLEncoder
+import java.nio.charset.StandardCharsets
 
 enum class FeedbackCategory(val label: String) {
     BUG("Bug Report"),
@@ -60,6 +62,30 @@ object FeedbackEmailTrigger {
         }
     }
 
+    internal fun encodeQueryComponent(value: String): String =
+        URLEncoder.encode(value, StandardCharsets.UTF_8.name()).replace("+", "%20")
+
+    fun buildMailtoUriString(
+        recipient: String = BuildConfig.FEEDBACK_EMAIL,
+        subject: String,
+        body: String,
+    ): String {
+        val cleanRecipient = recipient.trim()
+        val atIndex = cleanRecipient.indexOf('@')
+        require(
+            atIndex > 0 &&
+                atIndex < cleanRecipient.lastIndex &&
+                cleanRecipient.indexOf('@', atIndex + 1) == -1
+        ) {
+            "Invalid feedback recipient email"
+        }
+        val localPart = encodeQueryComponent(cleanRecipient.substring(0, atIndex))
+        val domainPart = encodeQueryComponent(cleanRecipient.substring(atIndex + 1))
+        val encodedSubject = encodeQueryComponent(subject)
+        val encodedBody = encodeQueryComponent(body)
+        return "mailto:$localPart@$domainPart?subject=$encodedSubject&body=$encodedBody"
+    }
+
     fun buildEmailIntent(
         category: FeedbackCategory,
         message: String,
@@ -69,7 +95,11 @@ object FeedbackEmailTrigger {
         val subject = "[Madhu STT] ${category.label} (v${BuildConfig.VERSION_NAME})"
         val body = buildFormattedBody(category, message, includeDeviceInfo)
         val uri = Uri.parse(
-            "mailto:${Uri.encode(recipient.trim())}?subject=${Uri.encode(subject)}&body=${Uri.encode(body)}"
+            buildMailtoUriString(
+                recipient = recipient,
+                subject = subject,
+                body = body,
+            )
         )
         return Intent(Intent.ACTION_SENDTO, uri)
     }

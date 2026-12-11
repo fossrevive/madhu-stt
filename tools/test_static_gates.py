@@ -36,7 +36,7 @@ class MadhuSttGatesTest(unittest.TestCase):
 
     def test_single_variable_feedback_email_configured_once(self) -> None:
         props = (ROOT / "gradle.properties").read_text(encoding="utf-8")
-        self.assertIn("FEEDBACK_EMAIL=feedback@example.com", props)
+        self.assertIn("FEEDBACK_EMAIL=fossrevive@proton.me", props)
         gradle_text = (ROOT / "app" / "build.gradle.kts").read_text(encoding="utf-8")
         self.assertIn('buildConfigField("String", "FEEDBACK_EMAIL"', gradle_text)
 
