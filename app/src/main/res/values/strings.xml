@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="daemon_subtitle">Offline 16 kHz PCM Speech &amp; Diarization Daemon</string>
+</resources>

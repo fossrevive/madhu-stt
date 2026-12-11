@@ -1,0 +1,22 @@
+Categories:
+  - System
+  - Multimedia
+License: AGPL-3.0-or-later
+AuthorName: Saurabh Kumar Goel
+SourceCode: https://github.com/Saurabhkumargoel/madhu-stt
+IssueTracker: https://github.com/Saurabhkumargoel/madhu-stt/issues
+Changelog: https://github.com/Saurabhkumargoel/madhu-stt/releases
+
+AutoName: Madhu STT
+Summary: Offline Android STT & diarization daemon over 16 kHz PCM IPC pipes.
+
+RepoType: git
+Repo: https://github.com/Saurabhkumargoel/madhu-stt.git
+
+Builds:
+  # Planned F-Droid build entry once 1.0.0 is released.
+
+AutoUpdateMode: Version v%v
+UpdateCheckMode: Tags ^v[1-9]\d*\.\d+\.\d+$
+CurrentVersion: 0.1.0-dev.1
+CurrentVersionCode: 101

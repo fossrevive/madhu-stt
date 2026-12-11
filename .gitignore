@@ -1,0 +1,37 @@
+# Built application files
+*.apk
+*.aar
+*.aab
+
+# Gradle & Build cache
+.gradle/
+build/
+app/build/
+
+# Local configuration & environment secrets
+local.properties
+.env
+.env.*
+*.keystore
+*.jks
+*.p12
+*signing*.json
+*signing*.properties
+creds*
+.shared/
+google-services.json
+
+# IDE & OS
+*.iml
+.idea/
+.kotlin/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.log

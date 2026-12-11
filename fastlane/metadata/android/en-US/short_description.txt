@@ -1,0 +1,1 @@
+Offline Android STT & diarization daemon over 16 kHz PCM IPC pipes.

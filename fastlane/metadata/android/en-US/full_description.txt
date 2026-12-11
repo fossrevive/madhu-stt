@@ -1,0 +1,7 @@
+Madhu STT is a standalone, offline-first Android speech recognition and speaker diarization daemon licensed under AGPL-3.0-or-later.
+
+Key features:
+* Zero INTERNET permission: All voice analysis stays strictly on-device.
+* Dual IPC Interfaces: Standard Android RecognitionService plus IMadhuVoiceService AIDL streaming 16 kHz mono PCM over ParcelFileDescriptor pipes.
+* Resilient Caller Buffering: Built to pair with an 8-second / 256 KB non-blocking caller ring buffer, session preemption notifications, and automatic idle model unloading.
+* Zero-permission Suggestions Box: Structured mailto:, Telegram, and GitHub feedback handoff.

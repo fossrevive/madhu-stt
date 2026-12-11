@@ -1,0 +1,5 @@
+Madhu STT v0.1.0-dev.1
+* Initial dev release with RecognitionService and IMadhuVoiceService AIDL daemon.
+* Supports foreground-caller 16 kHz mono PCM pipe, 8s/256KB ring buffer contract, session preemption, and idle model unload.
+* Zero INTERNET permission and zero fake transcript stubs.
+* Added In-App Suggestions Box with zero-permission mailto: trigger.

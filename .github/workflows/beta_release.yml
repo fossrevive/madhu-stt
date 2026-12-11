@@ -1,0 +1,113 @@
+name: madhu-stt Beta & Release Signing
+
+on:
+  push:
+    tags:
+      - "v*-beta.*"
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag (e.g. v0.2.0-beta.1)"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  beta-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository with madhu-contract submodule
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Make gradlew executable
+        run: chmod +x ./gradlew
+
+      - name: Run static gates
+        run: |
+          python tools/check_static_gates.py
+          python -m unittest discover -s tools -p "test_*.py" -v
+
+      - name: Configure persistent PKCS12 beta keystore
+        shell: bash
+        env:
+          BETA_KS_B64: ${{ secrets.BETA_KEYSTORE_BASE64 }}
+          BETA_KS_PASSWORD: ${{ secrets.BETA_KEYSTORE_PASSWORD }}
+          BETA_KS_ALIAS: ${{ secrets.BETA_KEY_ALIAS }}
+          BETA_K_PASSWORD: ${{ secrets.BETA_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "$BETA_KS_B64" ] || [ -z "$BETA_KS_PASSWORD" ] || [ -z "$BETA_KS_ALIAS" ] || [ -z "$BETA_K_PASSWORD" ]; then
+            echo "::error::Missing BETA_KEYSTORE_* secret(s). Debug signing fallback is forbidden for beta releases."
+            exit 1
+          fi
+          KEYSTORE_FILE="$RUNNER_TEMP/beta-release.p12"
+          printf "%s" "$BETA_KS_B64" | tr -d '[:space:]' | base64 --decode > "$KEYSTORE_FILE"
+          chmod 600 "$KEYSTORE_FILE"
+          {
+            echo "BETA_KEYSTORE_PATH=$KEYSTORE_FILE"
+            echo "BETA_KEYSTORE_PASSWORD=$BETA_KS_PASSWORD"
+            echo "BETA_KEY_ALIAS=$BETA_KS_ALIAS"
+            echo "BETA_KEY_PASSWORD=$BETA_K_PASSWORD"
+            echo "BETA_KEYSTORE_TYPE=PKCS12"
+            echo "REQUIRE_BETA_SIGNING=true"
+          } >> "$GITHUB_ENV"
+
+      - name: Build Beta Release APK
+        run: ./gradlew assembleBetaRelease -PREQUIRE_BETA_SIGNING=true --no-daemon
+
+      - name: Verify APK signature with apksigner
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          BUILD_TOOLS_DIR="$(find "$SDK_ROOT/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          APKSIGNER="$BUILD_TOOLS_DIR/apksigner"
+          EXPECTED_SHA256="$(
+            keytool -list -v -storetype PKCS12 \
+              -keystore "$BETA_KEYSTORE_PATH" \
+              -alias "$BETA_KEY_ALIAS" \
+              -storepass:env BETA_KEYSTORE_PASSWORD \
+            | awk -F'SHA256:[[:space:]]*' '/SHA256:/ {gsub(/[:[:space:]]/, "", $2); print tolower($2); exit}'
+          )"
+          if [[ ! "$EXPECTED_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::Failed to extract valid SHA-256 cert digest from keystore."
+            exit 1
+          fi
+          for APK in app/build/outputs/apk/beta/release/*.apk; do
+            VERIFY_OUT="$("$APKSIGNER" verify --verbose --print-certs "$APK")"
+            echo "$VERIFY_OUT"
+            if printf "%s" "$VERIFY_OUT" | grep -qi "Android Debug"; then
+              echo "::error::$APK is signed with Android Debug key!"
+              exit 1
+            fi
+            ACTUAL_SHA256="$(printf "%s\n" "$VERIFY_OUT" | awk -F'SHA-256 digest:[[:space:]]*' '/SHA-256 digest:/ {gsub(/[^0-9a-fA-F]/, "", $2); print tolower($2); exit}')"
+            if [ -z "$ACTUAL_SHA256" ] || [ "$ACTUAL_SHA256" != "$EXPECTED_SHA256" ]; then
+              echo "::error::$APK SHA-256 mismatch: expected=$EXPECTED_SHA256 actual=${ACTUAL_SHA256:-none}"
+              exit 1
+            fi
+          done
+
+      - name: Clean up temporary keystore
+        if: always()
+        shell: bash
+        run: rm -f "$RUNNER_TEMP/beta-release.p12"

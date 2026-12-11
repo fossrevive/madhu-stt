@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- Standalone offline STT daemon: zero INTERNET permission. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.SENDTO" />
+            <data android:scheme="mailto" />
+        </intent>
+        <package android:name="com.madhumangal.assistant" />
+        <package android:name="com.madhumangal" />
+    </queries>
+
+    <application
+        android:allowBackup="false"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:roundIcon="@mipmap/ic_launcher"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.MadhuStt"
+        tools:targetApi="35">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- IMadhuVoiceService AIDL daemon: foreground caller owns AudioRecord & 16 kHz PCM pipe. -->
+        <service
+            android:name=".MadhuVoiceBinderService"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="dev.madhu.action.BIND_VOICE_SERVICE" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="dev.madhu.action.DISCOVER_PLUGIN" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <meta-data
+                android:name="dev.madhu.contract.version"
+                android:value="1" />
+            <meta-data
+                android:name="dev.madhu.contract.capability"
+                android:value="voice_engine" />
+            <meta-data
+                android:name="dev.madhu.contract.display_name"
+                android:value="Madhu STT" />
+            <meta-data
+                android:name="dev.madhu.contract.entrypoint_action"
+                android:value="dev.madhu.action.BIND_VOICE_SERVICE" />
+        </service>
+
+        <!-- Standard Android RecognitionService for system/assistant compatibility. -->
+        <service
+            android:name=".MadhuRecognitionService"
+            android:enabled="true"
+            android:exported="true"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.speech.RecognitionService" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <meta-data
+                android:name="android.speech"
+                android:resource="@xml/recognition_service" />
+        </service>
+    </application>
+</manifest>
