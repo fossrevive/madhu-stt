@@ -1,6 +1,6 @@
 # Madhu STT
 
-Standalone offline Android STT & speaker diarization daemon (`com.madhumangal.stt`, `AGPL-3.0-or-later` + `COMMERCIAL_LICENSE.md`).
+Standalone offline Android STT & speaker diarization daemon (`io.github.fossrevive.stt`, `AGPL-3.0-or-later` + `COMMERCIAL_LICENSE.md`).
 
 ## Capabilities
 - **Dual Voice Entry Points**: Standard `android.speech.RecognitionService` + `IMadhuVoiceService` AIDL (`dev.madhu.action.BIND_VOICE_SERVICE`).

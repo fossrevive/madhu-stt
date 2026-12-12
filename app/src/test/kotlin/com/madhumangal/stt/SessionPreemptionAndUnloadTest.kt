@@ -5,6 +5,7 @@
 
 package com.madhumangal.stt
 
+import dev.madhu.contract.EcosystemPackages
 import dev.madhu.contract.VoiceEngineContract
 import java.io.File
 import java.nio.file.Files
@@ -26,7 +27,7 @@ class SessionPreemptionAndUnloadTest {
     @Test
     fun `preempts active session when newer caller begins`() {
         val coordinator = SessionPreemptionCoordinator(clockMs = { 1000L })
-        val firstEvent = coordinator.startOrPreempt("s1", "com.madhumangal.assistant", "en-US", null)
+        val firstEvent = coordinator.startOrPreempt("s1", EcosystemPackages.MADHU_ASSISTANT, "en-US", null)
         assertNull(firstEvent)
 
         val preemption = coordinator.startOrPreempt("s2", "com.example.caller", "hi-IN", null)
