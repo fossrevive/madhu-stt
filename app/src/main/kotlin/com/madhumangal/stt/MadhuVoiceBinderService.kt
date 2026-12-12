@@ -28,17 +28,29 @@ class MadhuVoiceBinderService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private lateinit var sttEngine: OfflineSttEngine
-    private val preemption = SessionPreemptionCoordinator()
-    private val ringBuffer = VoiceEngineContract.PcmRingBuffer(VoiceEngineContract.RING_BUFFER_CAPACITY_BYTES)
+    private val ringBuffer = PcmRingBuffer(VoiceEngineContract.RING_BUFFER_CAPACITY_BYTES)
     private lateinit var unloadScheduler: IdleModelUnloadScheduler
+    private lateinit var sessionArbiter: VoiceSessionArbiter
     private var readerJob: Job? = null
+    private var activeDeathRecipient: Pair<IBinder, IBinder.DeathRecipient>? = null
 
     override fun onCreate() {
         super.onCreate()
         sttEngine = OfflineSttEngine(File(filesDir, "stt-models"))
         unloadScheduler = IdleModelUnloadScheduler(serviceScope) {
             sttEngine.unload()
+            sessionArbiter.markUnloaded()
         }
+        sessionArbiter = VoiceSessionArbiter(
+            idleUnloadScheduler = unloadScheduler,
+            onTeardownSession = { _, reason ->
+                if (reason == TeardownReason.CANCELLED || reason == TeardownReason.CALLER_DISCONNECTED) {
+                    ringBuffer.clear()
+                }
+                unlinkDeathRecipient()
+            },
+            onUnloadModel = { sttEngine.unload() },
+        )
     }
 
     private val binder = object : IMadhuVoiceService.Stub() {
@@ -67,13 +79,13 @@ class MadhuVoiceBinderService : Service() {
             }
 
             readerJob?.cancel()
-            preemption.startOrPreempt(
+            sessionArbiter.acquireSession(
                 sessionId = safeSessionId,
                 callerPackage = callerPkg,
                 languageTag = languageTag.orEmpty().ifBlank { "en-US" },
                 callback = callback,
             )
-            unloadScheduler.cancelPendingUnload()
+            linkDeathRecipient(safeSessionId, callback)
 
             val health = sttEngine.ensureLoaded()
             if (health is EngineHealth.Unavailable) {
@@ -81,11 +93,10 @@ class MadhuVoiceBinderService : Service() {
                 runCatching {
                     callback?.onError(safeSessionId, VoiceEngineContract.ERROR_ENGINE_UNAVAILABLE, health.reason)
                 }
-                unloadScheduler.scheduleIdleUnload()
+                sessionArbiter.stopSession(safeSessionId)
                 return safeSessionId
             }
 
-            unloadScheduler.markModelLoaded()
             ringBuffer.clear()
             readerJob = serviceScope.launch {
                 consumePcmPipe(safeSessionId, pcmReadPipe, callback)
@@ -96,19 +107,34 @@ class MadhuVoiceBinderService : Service() {
         override fun stopSession(sessionId: String?) {
             val id = sessionId ?: return
             readerJob?.cancel()
-            preemption.releaseSession(id)
-            unloadScheduler.scheduleIdleUnload()
+            sessionArbiter.stopSession(id)
         }
 
         override fun cancelSession(sessionId: String?) {
             val id = sessionId ?: return
             readerJob?.cancel()
-            ringBuffer.clear()
-            preemption.releaseSession(id)
-            unloadScheduler.scheduleIdleUnload()
+            sessionArbiter.cancelSession(id)
         }
 
         override fun getEngineCapabilities(): Int = sttEngine.capabilityFlags()
+    }
+
+    private fun linkDeathRecipient(sessionId: String, callback: IMadhuVoiceCallback?) {
+        unlinkDeathRecipient()
+        val remote = callback?.asBinder() ?: return
+        val recipient = IBinder.DeathRecipient {
+            readerJob?.cancel()
+            sessionArbiter.onCallerDisconnected(sessionId)
+        }
+        if (runCatching { remote.linkToDeath(recipient, 0) }.isSuccess) {
+            activeDeathRecipient = remote to recipient
+        }
+    }
+
+    private fun unlinkDeathRecipient() {
+        val current = activeDeathRecipient ?: return
+        activeDeathRecipient = null
+        runCatching { current.first.unlinkToDeath(current.second, 0) }
     }
 
     private fun consumePcmPipe(
@@ -119,10 +145,10 @@ class MadhuVoiceBinderService : Service() {
         val chunk = ByteArray(VoiceEngineContract.PIPE_READ_CHUNK_BYTES)
         runCatching {
             ParcelFileDescriptor.AutoCloseInputStream(pipeFd).use { input ->
-                while (preemption.activeSession()?.sessionId == sessionId) {
+                while (sessionArbiter.activeSession()?.sessionId == sessionId) {
                     val read = input.read(chunk)
                     if (read <= 0) break
-                    ringBuffer.writeNonBlocking(chunk, 0, read)
+                    ringBuffer.write(chunk, 0, read)
                     sttEngine.analyzePcm16(chunk, read)
                 }
             }
@@ -131,14 +157,14 @@ class MadhuVoiceBinderService : Service() {
                 callback?.onError(sessionId, VoiceEngineContract.ERROR_EPIPE, err.message ?: "PCM pipe read error")
             }
         }
-        preemption.releaseSession(sessionId)
-        unloadScheduler.scheduleIdleUnload()
+        sessionArbiter.stopSession(sessionId)
     }
 
     override fun onBind(intent: Intent?): IBinder = binder
 
     override fun onDestroy() {
         readerJob?.cancel()
+        unlinkDeathRecipient()
         unloadScheduler.unloadNow()
         serviceScope.cancel()
         super.onDestroy()
