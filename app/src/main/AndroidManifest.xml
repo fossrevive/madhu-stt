@@ -14,7 +14,14 @@
             <data android:scheme="mailto" />
         </intent>
         <package android:name="io.github.fossrevive.assistant" />
+        <package android:name="io.github.fossrevive.assistant.beta" />
+        <package android:name="io.github.fossrevive.assistant.dev" />
         <package android:name="io.github.fossrevive.madhumangal" />
+        <package android:name="io.github.fossrevive.madhumangal.beta" />
+        <package android:name="io.github.fossrevive.madhumangal.dev" />
+        <package android:name="io.github.fossrevive.qr" />
+        <package android:name="io.github.fossrevive.toggles" />
+        <package android:name="io.github.fossrevive.dbviewer" />
         <package android:name="com.madhumangal.assistant" />
         <package android:name="com.madhumangal" />
     </queries>
