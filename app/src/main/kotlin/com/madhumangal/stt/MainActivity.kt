@@ -6,7 +6,10 @@
 package com.madhumangal.stt
 
 import android.os.Bundle
+import android.os.SystemClock
+import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.BorderStroke
@@ -28,6 +31,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -39,6 +43,26 @@ import androidx.compose.ui.unit.sp
 import dev.madhu.contract.VoiceEngineContract
 import java.io.File
 
+internal class BackPressExitTracker(
+    private val windowMs: Long = DEFAULT_EXIT_WINDOW_MS,
+) {
+    private var lastBackPressMs: Long = Long.MIN_VALUE
+
+    fun onBackPressed(nowMs: Long): Boolean {
+        val elapsed = nowMs - lastBackPressMs
+        if (lastBackPressMs != Long.MIN_VALUE && elapsed in 0..windowMs) {
+            lastBackPressMs = Long.MIN_VALUE
+            return true
+        }
+        lastBackPressMs = nowMs
+        return false
+    }
+
+    companion object {
+        const val DEFAULT_EXIT_WINDOW_MS = 2_000L
+    }
+}
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -46,7 +70,15 @@ class MainActivity : ComponentActivity() {
         setContent {
             val ctx = LocalContext.current
             var themeMode by rememberSaveable { mutableStateOf(SttThemePrefs.load(ctx)) }
+            val exitTracker = remember { BackPressExitTracker() }
             MadhuSttTheme(mode = themeMode) {
+                BackHandler {
+                    if (exitTracker.onBackPressed(SystemClock.elapsedRealtime())) {
+                        finish()
+                    } else {
+                        Toast.makeText(ctx, "Press back again to exit", Toast.LENGTH_SHORT).show()
+                    }
+                }
                 MadhuSttStatusScreen(
                     themeMode = themeMode,
                     onSelectTheme = { mode ->
