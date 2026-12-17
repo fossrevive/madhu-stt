@@ -1,0 +1,187 @@
+name: madhu-stt Dev APK Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag (optional, e.g. dev-20261217-1530)"
+        required: false
+        type: string
+        default: ""
+  push:
+    tags:
+      - "v*-dev*"
+    branches:
+      - main
+    paths:
+      - "app/**"
+      - "gradle/**"
+      - "build.gradle*"
+      - "settings.gradle*"
+      - "gradle.properties"
+      - "madhu-contract/**"
+
+permissions:
+  contents: write
+
+jobs:
+  dev-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository with madhu-contract submodule
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Make gradlew executable
+        run: chmod +x ./gradlew
+
+      - name: Run static gates
+        run: |
+          python tools/check_static_gates.py
+          python -m unittest discover -s tools -p "test_*.py" -v
+
+      - name: Configure persistent PKCS12 dev keystore
+        shell: bash
+        env:
+          DEV_KS_B64: ${{ secrets.DEV_KEYSTORE_BASE64 }}
+          DEV_KS_PASSWORD: ${{ secrets.DEV_KEYSTORE_PASSWORD }}
+          DEV_KS_ALIAS: ${{ secrets.DEV_KEY_ALIAS }}
+          DEV_K_PASSWORD: ${{ secrets.DEV_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "$DEV_KS_B64" ] || [ -z "$DEV_KS_PASSWORD" ] || [ -z "$DEV_KS_ALIAS" ] || [ -z "$DEV_K_PASSWORD" ]; then
+            echo "::error::Missing DEV_KEYSTORE_* secret(s). Dev release signing requires all four secrets."
+            exit 1
+          fi
+          KEYSTORE_FILE="$RUNNER_TEMP/dev-release.p12"
+          printf "%s" "$DEV_KS_B64" | tr -d '[:space:]' | base64 --decode > "$KEYSTORE_FILE"
+          chmod 600 "$KEYSTORE_FILE"
+          {
+            echo "DEV_KEYSTORE_PATH=$KEYSTORE_FILE"
+            echo "DEV_KEYSTORE_PASSWORD=$DEV_KS_PASSWORD"
+            echo "DEV_KEY_ALIAS=$DEV_KS_ALIAS"
+            echo "DEV_KEY_PASSWORD=$DEV_K_PASSWORD"
+            echo "DEV_KEYSTORE_TYPE=PKCS12"
+            echo "REQUIRE_DEV_SIGNING=true"
+          } >> "$GITHUB_ENV"
+
+      - name: Build Dev Release APK
+        run: ./gradlew assembleDevRelease -PREQUIRE_DEV_SIGNING=true --no-daemon
+
+      - name: Determine target release tag
+        shell: bash
+        env:
+          INPUT_TAG: ${{ inputs.release_tag }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [ -n "$INPUT_TAG" ]; then
+            TARGET_TAG="$INPUT_TAG"
+          elif [ "$REF_TYPE" = "tag" ]; then
+            TARGET_TAG="$REF_NAME"
+          else
+            TARGET_TAG="dev-$(date -u +%Y%m%d-%H%M)"
+          fi
+          echo "TARGET_TAG=$TARGET_TAG" >> "$GITHUB_ENV"
+          echo "Resolved TARGET_TAG=$TARGET_TAG"
+
+      - name: Verify signed APK and prepare release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          APKS=(app/build/outputs/apk/dev/release/*.apk)
+          if [ "${#APKS[@]}" -eq 0 ]; then
+            echo "::error::No dev release APKs found in app/build/outputs/apk/dev/release/."
+            exit 1
+          fi
+          APK="${APKS[0]}"
+          if [[ "$APK" == *-unsigned.apk ]]; then
+            echo "::error::Found unsigned APK: $APK"
+            exit 1
+          fi
+
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          BUILD_TOOLS_DIR="$(find "$SDK_ROOT/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          APKSIGNER="$BUILD_TOOLS_DIR/apksigner"
+
+          EXPECTED_SHA256="$(
+            keytool -list -v -storetype PKCS12 \
+              -keystore "$DEV_KEYSTORE_PATH" \
+              -alias "$DEV_KEY_ALIAS" \
+              -storepass:env DEV_KEYSTORE_PASSWORD \
+            | awk -F'SHA256:[[:space:]]*' '/SHA256:/ {gsub(/[:[:space:]]/, "", $2); print tolower($2); exit}'
+          )"
+          if [[ ! "$EXPECTED_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::Failed to extract valid SHA-256 cert digest from dev keystore."
+            exit 1
+          fi
+
+          VERIFY_OUT="$("$APKSIGNER" verify --verbose --print-certs "$APK")"
+          echo "$VERIFY_OUT"
+          if printf "%s" "$VERIFY_OUT" | grep -qi "Android Debug"; then
+            echo "::error::$APK is signed with Android Debug key!"
+            exit 1
+          fi
+          ACTUAL_SHA256="$(printf "%s\n" "$VERIFY_OUT" | awk -F'SHA-256 digest:[[:space:]]*' '/SHA-256 digest:/ {gsub(/[^0-9a-fA-F]/, "", $2); print tolower($2); exit}')"
+          if [ -z "$ACTUAL_SHA256" ] || [ "$ACTUAL_SHA256" != "$EXPECTED_SHA256" ]; then
+            echo "::error::$APK SHA-256 mismatch: expected=$EXPECTED_SHA256 actual=${ACTUAL_SHA256:-none}"
+            exit 1
+          fi
+
+          STAGE_DIR="$RUNNER_TEMP/release-assets"
+          mkdir -p "$STAGE_DIR"
+          RENAMED_APK="$STAGE_DIR/madhu-stt-${TARGET_TAG}.apk"
+          cp "$APK" "$RENAMED_APK"
+          (
+            cd "$STAGE_DIR"
+            sha256sum "madhu-stt-${TARGET_TAG}.apk" > SHA256SUMS.txt
+          )
+
+      - name: Create or update GitHub Dev Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          STAGE_DIR="$RUNNER_TEMP/release-assets"
+          ASSET_APK="$STAGE_DIR/madhu-stt-${TARGET_TAG}.apk"
+          ASSET_SUMS="$STAGE_DIR/SHA256SUMS.txt"
+
+          if gh release view "$TARGET_TAG" >/dev/null 2>&1; then
+            gh release upload "$TARGET_TAG" "$ASSET_APK" "$ASSET_SUMS" --clobber
+          else
+            gh release create "$TARGET_TAG" "$ASSET_APK" "$ASSET_SUMS" \
+              --prerelease \
+              --title "Madhu STT $TARGET_TAG" \
+              --notes "Automated dev release build for $TARGET_TAG (${GITHUB_SHA::7})."
+          fi
+
+          APK_COUNT="$(gh release view "$TARGET_TAG" --json assets --jq '[.assets[].name | select(endswith(".apk"))] | length')"
+          if [ "${APK_COUNT:-0}" -lt 1 ]; then
+            echo "::error::Release $TARGET_TAG ended with 0 .apk assets!"
+            exit 1
+          fi
+          echo "Verified $APK_COUNT .apk asset(s) on release $TARGET_TAG."
+
+      - name: Clean up temporary keystore
+        if: always()
+        shell: bash
+        run: rm -f "$RUNNER_TEMP/dev-release.p12"

@@ -49,63 +49,51 @@ val feedbackGithubUrl = resolveSingleVar(
     "https://github.com/Saurabhkumargoel/madhu-stt/issues/new/choose"
 )
 
-val requireReleaseSigning = System.getenv("REQUIRE_RELEASE_SIGNING")?.trim().equals("true", ignoreCase = true) ||
-    project.findProperty("REQUIRE_RELEASE_SIGNING")?.toString()?.trim().equals("true", ignoreCase = true)
-val rawReleaseKeystorePath = System.getenv("ANDROID_KEYSTORE_PATH")
-val releaseKeystorePath = rawReleaseKeystorePath?.trim()?.takeIf { it.isNotEmpty() }
-val releaseKeystorePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
-val releaseKeyAlias = System.getenv("ANDROID_KEY_ALIAS")?.trim()?.takeIf { it.isNotEmpty() }
-val releaseKeyPassword = System.getenv("ANDROID_KEY_PASSWORD")
-val releaseKeystoreType = System.getenv("ANDROID_KEYSTORE_TYPE")?.trim()?.takeIf { it.isNotEmpty() } ?: "PKCS12"
+data class SigningInputs(
+    val keystorePath: String?,
+    val keystorePassword: String?,
+    val keyAlias: String?,
+    val keyPassword: String?,
+    val keystoreType: String,
+    val isConfigured: Boolean
+)
 
-if (requireReleaseSigning || rawReleaseKeystorePath != null) {
-    if (releaseKeystorePath == null || !file(releaseKeystorePath).isFile) {
-        throw GradleException("Release signing invalid: ANDROID_KEYSTORE_PATH missing or file does not exist.")
+fun readSigningInputs(prefix: String, requireFlag: String, pathEnv: String, label: String): SigningInputs {
+    val required = System.getenv(requireFlag)?.trim().equals("true", ignoreCase = true) ||
+        project.findProperty(requireFlag)?.toString()?.trim().equals("true", ignoreCase = true)
+    val rawPath = System.getenv(pathEnv)
+    val path = rawPath?.trim()?.takeIf { it.isNotEmpty() }
+    val storePassword = System.getenv("${prefix}_KEYSTORE_PASSWORD")
+    val keyAlias = System.getenv("${prefix}_KEY_ALIAS")?.trim()?.takeIf { it.isNotEmpty() }
+    val keyPassword = System.getenv("${prefix}_KEY_PASSWORD")
+    val storeType = System.getenv("${prefix}_KEYSTORE_TYPE")?.trim()?.takeIf { it.isNotEmpty() } ?: "PKCS12"
+    if (required || rawPath != null) {
+        if (path == null || !file(path).isFile) {
+            throw GradleException("$label signing invalid: $pathEnv missing or file does not exist.")
+        }
+        if (storePassword.isNullOrBlank()) {
+            throw GradleException("$label signing invalid: ${prefix}_KEYSTORE_PASSWORD is blank.")
+        }
+        if (keyAlias.isNullOrBlank()) {
+            throw GradleException("$label signing invalid: ${prefix}_KEY_ALIAS is blank.")
+        }
+        if (keyPassword.isNullOrBlank()) {
+            throw GradleException("$label signing invalid: ${prefix}_KEY_PASSWORD is blank.")
+        }
     }
-    if (releaseKeystorePassword.isNullOrBlank()) {
-        throw GradleException("Release signing invalid: ANDROID_KEYSTORE_PASSWORD is blank.")
-    }
-    if (releaseKeyAlias.isNullOrBlank()) {
-        throw GradleException("Release signing invalid: ANDROID_KEY_ALIAS is blank.")
-    }
-    if (releaseKeyPassword.isNullOrBlank()) {
-        throw GradleException("Release signing invalid: ANDROID_KEY_PASSWORD is blank.")
-    }
+    val configured = path != null && file(path).isFile &&
+        !storePassword.isNullOrBlank() && !keyAlias.isNullOrBlank() && !keyPassword.isNullOrBlank()
+    return SigningInputs(path, storePassword, keyAlias, keyPassword, storeType, configured)
 }
-val hasReleaseSigning = releaseKeystorePath != null &&
-    file(releaseKeystorePath).isFile &&
-    !releaseKeystorePassword.isNullOrBlank() &&
-    !releaseKeyAlias.isNullOrBlank() &&
-    !releaseKeyPassword.isNullOrBlank()
 
-val requireBetaSigning = System.getenv("REQUIRE_BETA_SIGNING")?.trim().equals("true", ignoreCase = true) ||
-    project.findProperty("REQUIRE_BETA_SIGNING")?.toString()?.trim().equals("true", ignoreCase = true)
-val rawBetaKeystorePath = System.getenv("BETA_KEYSTORE_PATH")
-val betaKeystorePath = rawBetaKeystorePath?.trim()?.takeIf { it.isNotEmpty() }
-val betaKeystorePassword = System.getenv("BETA_KEYSTORE_PASSWORD")
-val betaKeyAlias = System.getenv("BETA_KEY_ALIAS")?.trim()?.takeIf { it.isNotEmpty() }
-val betaKeyPassword = System.getenv("BETA_KEY_PASSWORD")
-val betaKeystoreType = System.getenv("BETA_KEYSTORE_TYPE")?.trim()?.takeIf { it.isNotEmpty() } ?: "PKCS12"
+val releaseSigning = readSigningInputs("ANDROID", "REQUIRE_RELEASE_SIGNING", "ANDROID_KEYSTORE_PATH", "Release")
+val hasReleaseSigning = releaseSigning.isConfigured
 
-if (requireBetaSigning || rawBetaKeystorePath != null) {
-    if (betaKeystorePath == null || !file(betaKeystorePath).isFile) {
-        throw GradleException("Beta signing configuration invalid: BETA_KEYSTORE_PATH is missing or keystore file does not exist.")
-    }
-    if (betaKeystorePassword.isNullOrBlank()) {
-        throw GradleException("Beta signing configuration invalid: BETA_KEYSTORE_PASSWORD is blank.")
-    }
-    if (betaKeyAlias.isNullOrBlank()) {
-        throw GradleException("Beta signing configuration invalid: BETA_KEY_ALIAS is blank.")
-    }
-    if (betaKeyPassword.isNullOrBlank()) {
-        throw GradleException("Beta signing configuration invalid: BETA_KEY_PASSWORD is blank.")
-    }
-}
-val hasBetaSigning = betaKeystorePath != null &&
-    file(betaKeystorePath).isFile &&
-    !betaKeystorePassword.isNullOrBlank() &&
-    !betaKeyAlias.isNullOrBlank() &&
-    !betaKeyPassword.isNullOrBlank()
+val betaSigning = readSigningInputs("BETA", "REQUIRE_BETA_SIGNING", "BETA_KEYSTORE_PATH", "Beta")
+val hasBetaSigning = betaSigning.isConfigured
+
+val devSigning = readSigningInputs("DEV", "REQUIRE_DEV_SIGNING", "DEV_KEYSTORE_PATH", "Dev")
+val hasDevSigning = devSigning.isConfigured
 
 android {
     namespace = "com.madhumangal.stt"
@@ -133,22 +121,19 @@ android {
     }
 
     signingConfigs {
-        if (hasReleaseSigning) {
-            create("release") {
-                storeFile = file(releaseKeystorePath!!)
-                storePassword = releaseKeystorePassword
-                keyAlias = releaseKeyAlias
-                keyPassword = releaseKeyPassword
-                storeType = releaseKeystoreType
-            }
-        }
-        if (hasBetaSigning) {
-            create("beta") {
-                storeFile = file(betaKeystorePath!!)
-                storePassword = betaKeystorePassword
-                keyAlias = betaKeyAlias
-                keyPassword = betaKeyPassword
-                storeType = betaKeystoreType
+        listOf(
+            "release" to releaseSigning,
+            "beta" to betaSigning,
+            "dev" to devSigning
+        ).forEach { (configName, inputs) ->
+            if (inputs.isConfigured) {
+                create(configName) {
+                    storeFile = file(inputs.keystorePath!!)
+                    storePassword = inputs.keystorePassword
+                    keyAlias = inputs.keyAlias
+                    keyPassword = inputs.keyPassword
+                    storeType = inputs.keystoreType
+                }
             }
         }
     }
@@ -160,7 +145,9 @@ android {
             applicationIdSuffix = ".dev"
             buildConfigField("boolean", "IS_DEV_FLAVOR", "true")
             resValue("string", "app_name", "Madhu STT Dev")
-            if (hasBetaSigning) {
+            if (hasDevSigning) {
+                signingConfig = signingConfigs.getByName("dev")
+            } else if (hasBetaSigning) {
                 signingConfig = signingConfigs.getByName("beta")
             } else if (hasReleaseSigning) {
                 signingConfig = signingConfigs.getByName("release")
@@ -195,7 +182,9 @@ android {
             if (hasReleaseSigning && !hasBetaSigning) {
                 signingConfig = signingConfigs.getByName("release")
             } else if (!hasBetaSigning) {
-                signingConfig = signingConfigs.getByName("debug")
+                if (!hasDevSigning) {
+                    signingConfig = signingConfigs.getByName("debug")
+                }
             }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
