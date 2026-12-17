@@ -143,11 +143,13 @@ android {
         create("dev") {
             dimension = "channel"
             applicationIdSuffix = ".dev"
-            val devVersionCode = (project.findProperty("DEV_VERSION_CODE")?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+            val devVersionCode = (project.findProperty("devVersionCode")?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+                ?: project.findProperty("DEV_VERSION_CODE")?.toString()?.trim()?.takeIf { it.isNotEmpty() }
                 ?: System.getenv("DEV_VERSION_CODE")?.trim()?.takeIf { it.isNotEmpty() })
                 ?.toIntOrNull()
                 ?.takeIf { it > 0 }
-            val devVersionName = (project.findProperty("DEV_VERSION_NAME")?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+            val devVersionName = (project.findProperty("devVersionName")?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+                ?: project.findProperty("DEV_VERSION_NAME")?.toString()?.trim()?.takeIf { it.isNotEmpty() }
                 ?: System.getenv("DEV_VERSION_NAME")?.trim()?.takeIf { it.isNotEmpty() })
             if (devVersionCode != null) {
                 versionCode = devVersionCode
