@@ -81,10 +81,7 @@ jobs:
             echo "REQUIRE_DEV_SIGNING=true"
           } >> "$GITHUB_ENV"
 
-      - name: Build Dev Release APK
-        run: ./gradlew assembleDevRelease -PREQUIRE_DEV_SIGNING=true --no-daemon
-
-      - name: Determine target release tag
+      - name: Determine target release tag and dev version
         shell: bash
         env:
           INPUT_TAG: ${{ inputs.release_tag }}
@@ -99,8 +96,28 @@ jobs:
           else
             TARGET_TAG="dev-$(date -u +%Y%m%d-%H%M)"
           fi
-          echo "TARGET_TAG=$TARGET_TAG" >> "$GITHUB_ENV"
-          echo "Resolved TARGET_TAG=$TARGET_TAG"
+
+          DEV_VERSION_CODE=$((1000 + GITHUB_RUN_NUMBER))
+          if [[ "$TARGET_TAG" == v* ]]; then
+            DEV_VERSION_NAME="${TARGET_TAG#v}"
+          else
+            DEV_VERSION_NAME="0.1.0-${TARGET_TAG}"
+          fi
+
+          {
+            echo "TARGET_TAG=$TARGET_TAG"
+            echo "DEV_VERSION_CODE=$DEV_VERSION_CODE"
+            echo "DEV_VERSION_NAME=$DEV_VERSION_NAME"
+          } >> "$GITHUB_ENV"
+          echo "Resolved TARGET_TAG=$TARGET_TAG DEV_VERSION_CODE=$DEV_VERSION_CODE DEV_VERSION_NAME=$DEV_VERSION_NAME"
+
+      - name: Build Dev Release APK
+        run: >
+          ./gradlew assembleDevRelease
+          -PREQUIRE_DEV_SIGNING=true
+          -PDEV_VERSION_CODE="$DEV_VERSION_CODE"
+          -PDEV_VERSION_NAME="$DEV_VERSION_NAME"
+          --no-daemon
 
       - name: Verify signed APK and prepare release assets
         shell: bash
@@ -121,6 +138,24 @@ jobs:
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
           BUILD_TOOLS_DIR="$(find "$SDK_ROOT/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
           APKSIGNER="$BUILD_TOOLS_DIR/apksigner"
+          AAPT2="$BUILD_TOOLS_DIR/aapt2"
+
+          if [ -x "$AAPT2" ]; then
+            BADGING_OUT="$("$AAPT2" dump badging "$APK")"
+            ACTUAL_VERSION_CODE="$(printf "%s\n" "$BADGING_OUT" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" | head -n 1)"
+            ACTUAL_VERSION_NAME="$(printf "%s\n" "$BADGING_OUT" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p" | head -n 1)"
+            echo "APK badging: versionCode=${ACTUAL_VERSION_CODE:-none} versionName=${ACTUAL_VERSION_NAME:-none}"
+            if [ "$ACTUAL_VERSION_CODE" != "$DEV_VERSION_CODE" ]; then
+              echo "::error::$APK versionCode mismatch: expected=$DEV_VERSION_CODE actual=${ACTUAL_VERSION_CODE:-none}"
+              exit 1
+            fi
+            if [ "$ACTUAL_VERSION_NAME" != "$DEV_VERSION_NAME" ]; then
+              echo "::error::$APK versionName mismatch: expected=$DEV_VERSION_NAME actual=${ACTUAL_VERSION_NAME:-none}"
+              exit 1
+            fi
+          else
+            echo "::warning::aapt2 not found at $AAPT2; skipping versionCode badging check."
+          fi
 
           EXPECTED_SHA256="$(
             keytool -list -v -storetype PKCS12 \
